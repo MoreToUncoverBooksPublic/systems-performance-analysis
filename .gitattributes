@@ -1,0 +1,2 @@
+# Keep the original book fixture files byte-for-byte.
+book-labs/** -text

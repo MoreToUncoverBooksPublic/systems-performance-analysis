@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+.venv/
+runs/
+.pytest_cache/
+*-run.json
+*_run.json
+my-*.json
