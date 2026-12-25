@@ -1,5 +1,6 @@
 """Chapters 14–18: attribute file, block, cloud and database work."""
 
+import errno
 import hashlib
 import os
 import sqlite3
@@ -26,6 +27,53 @@ def metadata_budget():
     return {"synthetic_operation_counts": protocols, "serial_trace_ms": rows}
 
 
+# fsync answers with one of these when the filesystem cannot sync a directory at all.
+UNSUPPORTED_SYNC = {errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP}
+
+
+def sync_directory(folder, platform=None):
+    """Sync a directory once and report every outcome.
+
+    state is skipped (not POSIX, nothing was tried), unsupported, failed or succeeded.
+    phase and errno belong to the open or the sync. close_errno stands apart, so that
+    a second fault during cleanup never replaces the first.
+    """
+    report = {"state": "skipped", "phase": None, "errno": None, "close_errno": None}
+    if (platform or os.name) != "posix":
+        return report
+    try:
+        descriptor = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    except OSError as error:
+        report.update(state="failed", phase="open", errno=error.errno)
+        return report
+    try:
+        os.fsync(descriptor)
+        report["state"] = "succeeded"
+    except OSError as error:
+        report.update(state="unsupported" if error.errno in UNSUPPORTED_SYNC else "failed",
+                      phase="sync", errno=error.errno)
+    try:
+        os.close(descriptor)  # Once only: after an error the number may belong to another file.
+    except OSError as error:
+        report["close_errno"] = error.errno
+    return report
+
+
+def require_directory_sync(report):
+    """Stop the lab on a failed sync or a failed close, and name both when both failed."""
+    def name(number):
+        return f"errno {number} ({errno.errorcode.get(number, 'unknown')})"
+    faults = []
+    if report["state"] == "failed":
+        faults.append(f"directory {report['phase']} failed with {name(report['errno'])}")
+    elif report["close_errno"] is not None:
+        faults.append(f"directory sync {report['state']}")
+    if report["close_errno"] is not None:
+        faults.append(f"closing the directory failed with {name(report['close_errno'])}")
+    if faults:
+        raise RuntimeError("; ".join(faults))
+
+
 def publication_boundaries():
     """Measure file sync and replacement on a disposable local directory."""
     payload = b"restore-record\n" * 512
@@ -42,22 +90,20 @@ def publication_boundaries():
             t2 = perf_counter_ns()
         os.replace(staged, live)
         t3 = perf_counter_ns()
-        directory_sync_ns = None
-        if os.name == "posix":
-            try:
-                descriptor = os.open(root, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
-                try:
-                    os.fsync(descriptor)
-                finally:
-                    os.close(descriptor)
-                directory_sync_ns = perf_counter_ns() - t3
-            except OSError:
-                pass  # Some filesystems do not support directory fsync.
+        directory = sync_directory(root)
+        t4 = perf_counter_ns()
+        # Report a failed sync now. The readback below could fail too and hide it.
+        require_directory_sync(directory)
+        # Only a sync that succeeded has a duration.
+        directory_sync_ns = t4 - t3 if directory["state"] == "succeeded" else None
+        # A matching readback shows what this process can see, not what would survive a crash.
         verified = live.read_bytes() == payload
     require(verified, 'verified')
     return {"bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest(),
             "write_and_flush_ns": t1 - t0, "file_fsync_ns": t2 - t1,
             "close_and_replace_ns": t3 - t2, "directory_fsync_ns": directory_sync_ns,
+            "directory_sync": directory["state"], "directory_sync_errno": directory["errno"],
+            "directory_close_errno": directory["close_errno"],
             "readback_verified": verified, "power_loss_tested": False}
 
 

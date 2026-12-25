@@ -21,6 +21,8 @@ Each full run checked six regression tests, all 27 chapter labs in optimized mod
 
 The update of December 22, 2026 matched names and messages to the photo story and added the zero-clock warning to `run_cpu_compare.py`. No timed work changed. The same full run then passed on Linux with CPython 3.12.3 (SQLite 3.45.1) and CPython 3.13.18 (SQLite 3.55.0). It was not repeated on Windows.
 
+The update of December 25, 2026 changed only the Chapter 15 lab. It reports whether the directory sync was skipped, unsupported, succeeded or failed. A failed sync, or a failed close of the directory, stops the lab before the readback, and the message names each error. Three tests with injected errors bring the count to nine. The same full run then passed on Linux with CPython 3.11.18 (SQLite 3.45.1), 3.12.3 (3.45.1), 3.13.18 (3.55.0) and 3.14.6 (3.53.1). It was not repeated on Windows.
+
 Check which interpreter and SQLite build your shell is using:
 
     python --version
